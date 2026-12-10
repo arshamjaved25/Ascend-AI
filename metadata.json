@@ -1,0 +1,6 @@
+{
+  "name": "Ascend AI: Conversation Research",
+  "description": "Source-backed public research and ethical cold-message drafting workspace for Arsham Javed.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
