@@ -229,6 +229,7 @@ export default function App() {
             onlyFollowUps={route.view === 'follow_ups'}
             onOpenTarget={(targetId) => navigate({ view: 'target_detail', targetId })}
             onAddPerson={() => navigate({ view: 'add_person' })}
+            onResearchComplete={handleResearchComplete}
             onSaveDraftEdit={handleSaveDraftEdit}
             onMarkFollowUpSent={handleMarkFollowUpSent}
             onRefresh={fetchTargets}

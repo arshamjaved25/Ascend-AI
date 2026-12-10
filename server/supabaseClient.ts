@@ -10,11 +10,11 @@ import type {
   TargetStatus,
 } from '../src/types/ascend.ts';
 import {
+  isSourceBackedHook,
+  normalizeHooks,
   parseFlexibleJsonValue,
-  parseReportHooks,
   parseReportStringList,
 } from '../src/utils/parseReportFields.ts';
-import { isSafeHttpUrl } from '../src/utils/status.ts';
 import {
   generateSourceBackedDrafts,
   type GeneratedDraftsPayload,
@@ -164,7 +164,7 @@ function normalizeReportRow(row: Record<string, unknown>): NormalizedResearchRep
   const hasHooks =
     row.hooks !== null && row.hooks !== undefined && String(row.hooks).trim() !== '';
 
-  const hooks = parseReportHooks(
+  const hooks = normalizeHooks(
     hasHooks
       ? row.hooks
       : (row.conversation_hooks ??
@@ -174,7 +174,8 @@ function normalizeReportRow(row: Record<string, unknown>): NormalizedResearchRep
         publicResearchObj?.conversation_hooks ??
         publicResearchObj?.hooks ??
         rawReport.conversation_hooks ??
-        rawReport.approved_hooks)
+        rawReport.approved_hooks),
+    highlights
   );
 
   const hasWarnings =
@@ -207,6 +208,12 @@ function normalizeReportRow(row: Record<string, unknown>): NormalizedResearchRep
       ).trim()
     : '';
 
+  const normalizeNullableString = (val: unknown): string | null => {
+    if (typeof val !== 'string') return null;
+    const trimmed = val.trim();
+    return trimmed ? trimmed : null;
+  };
+
   return {
     id: String(row.id),
     target_id: String(row.target_id),
@@ -215,6 +222,12 @@ function normalizeReportRow(row: Record<string, unknown>): NormalizedResearchRep
     things_to_avoid: avoid,
     recommended_channel: recommendedChannel,
     warm_up_comment: warmUpComment,
+    subject_playful: normalizeNullableString(row.subject_playful ?? rawReport.subject_playful),
+    subject_playful_alt: normalizeNullableString(
+      row.subject_playful_alt ?? rawReport.subject_playful_alt
+    ),
+    subject_plain: normalizeNullableString(row.subject_plain ?? rawReport.subject_plain),
+    subject_notes: normalizeNullableString(row.subject_notes ?? rawReport.subject_notes),
     created_at: String(row.created_at ?? new Date().toISOString()),
     raw: row,
   };
@@ -268,6 +281,12 @@ function defaultLabelForKind(kind: CanonicalDraftKind, fallbackTitle: string): s
       return 'Call invitation after a genuine reply';
     case 'warm_up_comment':
       return 'Warm-up comment';
+    case 'subject_playful':
+      return 'Playful (pairs with Draft 1)';
+    case 'subject_playful_alt':
+      return 'Playful alternate';
+    case 'subject_plain':
+      return 'Plain (pairs with Draft 2)';
     default:
       return fallbackTitle || 'Draft';
   }
@@ -312,6 +331,10 @@ function extractFallbackDraftsFromReport(
   optional_follow_up: NormalizedDraft | null;
   call_invitation_after_reply: NormalizedDraft | null;
   warm_up_comment_draft: NormalizedDraft | null;
+  subject_playful: NormalizedDraft | null;
+  subject_playful_alt: NormalizedDraft | null;
+  subject_plain: NormalizedDraft | null;
+  subject_notes: string | null;
 } {
   const findKind = (k: CanonicalDraftKind) =>
     existingDrafts.find((d) => d.kind === k && d.body.trim().length > 0) ?? null;
@@ -421,12 +444,36 @@ function extractFallbackDraftsFromReport(
     warm_up_comment_draft = makeSynth('warm_up_comment', report.warm_up_comment);
   }
 
+  const subject_playful = makeSynth(
+    'subject_playful',
+    report?.subject_playful ?? raw.subject_playful ?? rawNested.subject_playful
+  );
+  const subject_playful_alt = makeSynth(
+    'subject_playful_alt',
+    report?.subject_playful_alt ?? raw.subject_playful_alt ?? rawNested.subject_playful_alt
+  );
+  const subject_plain = makeSynth(
+    'subject_plain',
+    report?.subject_plain ?? raw.subject_plain ?? rawNested.subject_plain
+  );
+  const rawSubjectNotes =
+    report?.subject_notes ??
+    extractDraftText(raw.subject_notes ?? rawNested.subject_notes);
+  const subject_notes =
+    typeof rawSubjectNotes === 'string' && rawSubjectNotes.trim()
+      ? rawSubjectNotes.trim()
+      : null;
+
   return {
     draft_1,
     draft_2,
     optional_follow_up,
     call_invitation_after_reply,
     warm_up_comment_draft,
+    subject_playful,
+    subject_playful_alt,
+    subject_plain,
+    subject_notes,
   };
 }
 
@@ -520,6 +567,10 @@ export async function getTargetDetailById(targetId: string): Promise<TargetDetai
     optional_follow_up: extracted.optional_follow_up,
     call_invitation_after_reply: extracted.call_invitation_after_reply,
     warm_up_comment_draft: extracted.warm_up_comment_draft,
+    subject_playful: extracted.subject_playful,
+    subject_playful_alt: extracted.subject_playful_alt,
+    subject_plain: extracted.subject_plain,
+    subject_notes: extracted.subject_notes,
     drafts,
     status: target.status,
     follow_up_dates: {
@@ -586,6 +637,10 @@ export async function updateOrCreateDraft(
       'optional_follow_up',
       'call_invitation_after_reply',
       'warm_up_comment',
+      'subject_playful',
+      'subject_playful_alt',
+      'subject_plain',
+      'subject_notes',
     ]);
 
     if (allowedReportCols.has(draftType)) {
@@ -607,8 +662,18 @@ export async function updateOrCreateDraft(
           .update({ [draftType]: newBody })
           .eq('id', latestReport.id);
 
+        if (repUpdateErr && draftType.startsWith('subject_')) {
+          throw new Error(`Supabase subject line update failed: ${repUpdateErr.message}`);
+        }
+
         if (!repUpdateErr) {
-          const kind = classifyDraftKind(draftType, '', 0);
+          const isSubjectKind =
+            draftType === 'subject_playful' ||
+            draftType === 'subject_playful_alt' ||
+            draftType === 'subject_plain';
+          const kind = isSubjectKind
+            ? (draftType as CanonicalDraftKind)
+            : classifyDraftKind(draftType, '', 0);
           return {
             id: draftId,
             target_id: targetId,
@@ -702,20 +767,15 @@ export async function generateAndSaveDraftsForTarget(targetId: string): Promise<
   const targetRow = targetRes.data as Record<string, unknown>;
   const reportRow = reportRes.data as Record<string, unknown>;
 
-  const parsedHooks = parseReportHooks(reportRow.hooks);
-  const usableHooks = parsedHooks.filter(
-    (hook) =>
-      Boolean(hook.title.trim()) &&
-      hook.title.trim() !== 'Conversation Hook' &&
-      Boolean(hook.source_url && isSafeHttpUrl(hook.source_url))
-  );
+  const publicResearch = parseReportStringList(reportRow.public_research);
+  const warnings = parseReportStringList(reportRow.warnings);
+
+  const normalizedHooks = normalizeHooks(reportRow.hooks, publicResearch);
+  const usableHooks = normalizedHooks.filter(isSourceBackedHook);
 
   if (usableHooks.length === 0) {
     return { status: 'no_hooks' };
   }
-
-  const publicResearch = parseReportStringList(reportRow.public_research);
-  const warnings = parseReportStringList(reportRow.warnings);
 
   const profileUrlsRaw = targetRow.profile_urls ?? '';
   const profileUrls = Array.isArray(profileUrlsRaw)
@@ -739,6 +799,10 @@ export async function generateAndSaveDraftsForTarget(targetId: string): Promise<
       draft_2: generated.draft_2,
       optional_follow_up: generated.optional_follow_up,
       call_invitation_after_reply: generated.call_invitation_after_reply,
+      subject_playful: generated.subject_playful,
+      subject_playful_alt: generated.subject_playful_alt,
+      subject_plain: generated.subject_plain,
+      subject_notes: generated.subject_notes,
     })
     .eq('id', reportRow.id);
 

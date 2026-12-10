@@ -165,6 +165,47 @@ function splitReadableTextList(rawStr: string): string[] {
   return clean ? [clean] : [];
 }
 
+function splitTopLevelHookStrings(rawStr: string): string[] {
+  const trimmed = rawStr.trim();
+  if (!trimmed) return [];
+
+  if (rawStr.includes(',\u00a0')) {
+    return rawStr
+      .split(/,\u00a0+/)
+      .map((item) => item.replace(/\u00a0/g, ' ').replace(/^[-*•]\s*/, '').trim())
+      .filter(Boolean);
+  }
+
+  const normalized = rawStr.replace(/\u00a0/g, ' ').trim();
+
+  if (/\bSOURCE\s+\d+:/i.test(normalized)) {
+    const parts = normalized
+      .split(/(?:,\s*|\n+)(?=SOURCE\s+\d+:)/i)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (parts.length > 1) return parts;
+  }
+
+  if (normalized.includes('\n')) {
+    const lines = normalized
+      .split('\n')
+      .map((line) => line.replace(/^[-*•]\s*/, '').trim())
+      .filter(Boolean);
+    const looksLikeSeparateHooks =
+      lines.length > 1 &&
+      lines.every(
+        (line) => !/^question\s*:/i.test(line) && !/^https?:\/\/\S+$/i.test(line)
+      ) &&
+      lines.filter((line) => /https?:\/\//i.test(line)).length >= 2;
+    if (looksLikeSeparateHooks) {
+      return lines;
+    }
+    return [lines.join(' ')];
+  }
+
+  return [normalized];
+}
+
 function formatObjectAsReadableLine(obj: Record<string, unknown>): string {
   const directText =
     obj.text ??
@@ -176,10 +217,11 @@ function formatObjectAsReadableLine(obj: Record<string, unknown>): string {
     obj.exact_fact ??
     obj.description ??
     obj.message ??
+    obj.what_stood_out ??
     obj["what's interesting"] ??
     obj.what_is_interesting;
 
-  const title = obj['title/topic'] ?? obj.title ?? obj.topic ?? obj.source ?? obj.platform;
+  const title = obj.topic ?? obj['title/topic'] ?? obj.title ?? obj.source ?? obj.platform;
 
   if (typeof directText === 'string' && directText.trim()) {
     const cleanDirect = sanitizeReadableText(directText);
@@ -249,65 +291,282 @@ function cleanHookField(val: unknown): string {
   return sanitizeReadableText(val);
 }
 
-export function mapObjectToHookItem(obj: Record<string, unknown>): HookItem | null {
-  const title = cleanHookField(
-    obj['title/topic'] ??
-      obj.title_topic ??
-      obj['title / topic'] ??
-      obj.title ??
-      obj.topic ??
-      obj.name ??
-      obj.hook_title ??
-      ''
-  );
+function firstNonEmptyField(obj: Record<string, unknown>, keys: string[]): string {
+  for (const key of keys) {
+    const cleaned = cleanHookField(obj[key]);
+    if (cleaned) return cleaned;
+  }
+  return '';
+}
 
-  const whatIsInteresting = cleanHookField(
-    obj["what's interesting"] ??
-      obj.what_is_interesting ??
-      obj.whats_interesting ??
-      obj.what_stood_out ??
-      obj.interesting ??
-      obj.why_it_matters ??
-      obj.exact_fact ??
-      obj.summary ??
-      obj.text ??
-      obj.hook ??
-      ''
-  );
+function stripTrailingUrlPunctuation(rawUrl: string): string {
+  let url = rawUrl.trim();
+  while (url.length > 0) {
+    const last = url[url.length - 1];
+    if ('.,;:!?|"\'\\]}>'.includes(last)) {
+      url = url.slice(0, -1);
+      continue;
+    }
+    if (last === ')') {
+      const opens = (url.match(/\(/g) ?? []).length;
+      const closes = (url.match(/\)/g) ?? []).length;
+      if (closes > opens) {
+        url = url.slice(0, -1);
+        continue;
+      }
+    }
+    break;
+  }
+  return url;
+}
 
-  const oneGenuineQuestion = cleanHookField(
-    obj.one_genuine_question ??
-      obj['one genuine question'] ??
-      obj.genuine_question ??
-      obj.question ??
-      obj.honest_bridge ??
-      obj.bridge ??
-      ''
-  );
+function extractUrlMatch(
+  text: string,
+  allowHttpFallback = false
+): { url: string; index: number } | undefined {
+  const httpsMatch = /https:\/\/[^\s<>"'`]+/i.exec(text);
+  const match = httpsMatch ?? (allowHttpFallback ? /http:\/\/[^\s<>"'`]+/i.exec(text) : null);
+  if (!match) return undefined;
 
-  const rawUrl = obj.source_url ?? obj.url ?? obj.link;
-  const sourceUrl = typeof rawUrl === 'string' && rawUrl.trim() ? rawUrl.trim() : undefined;
+  const cleaned = stripTrailingUrlPunctuation(match[0]);
+  try {
+    const parsed = new URL(cleaned);
+    if ((parsed.protocol === 'https:' || (allowHttpFallback && parsed.protocol === 'http:')) && parsed.hostname) {
+      return { url: cleaned, index: match.index };
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
 
-  const rawDate = obj.publication_date ?? obj.date;
-  const date = typeof rawDate === 'string' && rawDate.trim() ? rawDate.trim() : undefined;
+export function isValidHttpsUrl(url: unknown): boolean {
+  if (typeof url !== 'string' || !url.trim()) return false;
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.protocol === 'https:' && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
 
-  const rawBridge = obj.honest_bridge ?? obj.bridge;
-  const cleanedBridge = typeof rawBridge === 'string' ? cleanHookField(rawBridge) : '';
-  const bridge =
-    cleanedBridge && cleanedBridge !== oneGenuineQuestion ? cleanedBridge : undefined;
+export function isSourceBackedHook(hook: HookItem): boolean {
+  return Boolean(hook.title.trim()) && isValidHttpsUrl(hook.source_url);
+}
 
-  if (!title && !whatIsInteresting && !oneGenuineQuestion) {
+function parseStringToHookItem(rawText: string): HookItem | null {
+  const cleaned = sanitizeReadableText(rawText);
+  if (!cleaned) return null;
+
+  const urlMatch = extractUrlMatch(cleaned, true);
+  const sourceUrl = urlMatch?.url;
+  const textBeforeUrl = (urlMatch ? cleaned.slice(0, urlMatch.index) : cleaned)
+    .replace(/[\s|–—-]+$/, '')
+    .trim();
+
+  let topic = '';
+  let genuineQuestion = '';
+
+  const questionMatch = /\bQuestion\s*:/i.exec(textBeforeUrl);
+  if (questionMatch) {
+    topic = textBeforeUrl
+      .slice(0, questionMatch.index)
+      .replace(/[\s|–—-]+$/, '')
+      .trim();
+    genuineQuestion = textBeforeUrl
+      .slice(questionMatch.index + questionMatch[0].length)
+      .replace(/^[\s|–—-]+|[\s|–—-]+$/g, '')
+      .trim();
+  } else {
+    topic = textBeforeUrl;
+  }
+
+  if (!topic && !genuineQuestion && !sourceUrl) {
     return null;
   }
 
   return {
-    title: title || 'Conversation Hook',
+    title: topic,
+    what_is_interesting: '',
+    one_genuine_question: genuineQuestion,
+    source_url: sourceUrl,
+    is_deep_find: false,
+    why_deep_find: undefined,
+  };
+}
+
+export function mapObjectToHookItem(obj: Record<string, unknown>): HookItem | null {
+  const title = firstNonEmptyField(obj, [
+    'topic',
+    'title/topic',
+    'title_topic',
+    'title / topic',
+    'title',
+    'name',
+    'hook_title',
+  ]);
+
+  const whatIsInteresting = firstNonEmptyField(obj, [
+    'what_stood_out',
+    "what's interesting",
+    'what_is_interesting',
+    'whats_interesting',
+    'interesting',
+    'why_it_matters',
+    'exact_fact',
+    'summary',
+    'text',
+    'hook',
+  ]);
+
+  const oneGenuineQuestion = firstNonEmptyField(obj, [
+    'genuine_question',
+    'one_genuine_question',
+    'one genuine question',
+    'question',
+    'honest_bridge',
+    'bridge',
+  ]);
+
+  let sourceUrl: string | undefined;
+  for (const urlKey of ['source_url', 'url', 'link']) {
+    const rawUrl = obj[urlKey];
+    if (typeof rawUrl === 'string' && rawUrl.trim()) {
+      const extracted = extractUrlMatch(rawUrl.trim(), true);
+      if (extracted) {
+        sourceUrl = extracted.url;
+        break;
+      }
+    }
+  }
+
+  let date: string | undefined;
+  for (const dateKey of ['source_date', 'publication_date', 'date', 'published_at', 'year']) {
+    const rawDate = obj[dateKey];
+    if (typeof rawDate === 'string' && rawDate.trim()) {
+      date = rawDate.trim();
+      break;
+    }
+    if (typeof rawDate === 'number') {
+      date = String(rawDate);
+      break;
+    }
+  }
+
+  const cleanedBridge = firstNonEmptyField(obj, ['honest_bridge', 'bridge']);
+  const bridge =
+    cleanedBridge && cleanedBridge !== oneGenuineQuestion ? cleanedBridge : undefined;
+
+  const whyDeepFind = firstNonEmptyField(obj, [
+    'depth_reason',
+    'why_deep_find',
+    'why_this_is_a_deep_find',
+    'deep_find_reason',
+    'reason_deep',
+  ]);
+
+  const rawDeepFlag = obj.is_deep_find ?? obj.deep_find ?? obj.is_deep;
+  const explicitDeepFind =
+    typeof rawDeepFlag === 'boolean'
+      ? rawDeepFlag
+      : typeof rawDeepFlag === 'string'
+        ? rawDeepFlag.trim().toLowerCase() === 'true' || rawDeepFlag.trim().toLowerCase() === 'yes'
+        : undefined;
+
+  if (!title && !whatIsInteresting && !oneGenuineQuestion && !sourceUrl) {
+    return null;
+  }
+
+  return {
+    title,
     what_is_interesting: whatIsInteresting,
     one_genuine_question: oneGenuineQuestion,
     source_url: sourceUrl,
     date,
     bridge,
+    is_deep_find: Boolean(whyDeepFind) || Boolean(explicitDeepFind),
+    why_deep_find: whyDeepFind || undefined,
   };
+}
+
+const MONTH_DATE_RE =
+  /\b(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+(?:\d{1,2},\s+)?(19\d{2}|20\d{2})\b/i;
+const YEAR_ONLY_RE = /\b(19\d{2}|20[0-2]\d)\b/;
+
+function findMatchingResearchDate(hook: HookItem, highlights: string[]): string | undefined {
+  if (!highlights.length || !hook.title.trim()) return undefined;
+
+  const titleWords = hook.title
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 4 && !['with', 'from', 'that', 'this', 'your'].includes(w));
+
+  let urlSlugWords: string[] = [];
+  if (hook.source_url) {
+    try {
+      const parsed = new URL(hook.source_url);
+      urlSlugWords = parsed.pathname
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length >= 4 && !['watch', 'posts', 'learning', 'status'].includes(w));
+    } catch {
+      // ignore invalid URL
+    }
+  }
+
+  let bestMatchLine: string | null = null;
+  let bestScore = 0;
+
+  for (const line of highlights) {
+    const lower = line.toLowerCase();
+    let score = 0;
+    for (const w of titleWords) {
+      if (lower.includes(w)) score += 2;
+    }
+    for (const w of urlSlugWords) {
+      if (lower.includes(w)) score += 3;
+    }
+    if (score > bestScore && score >= 4) {
+      bestScore = score;
+      bestMatchLine = line;
+    }
+  }
+
+  if (!bestMatchLine) return undefined;
+
+  const monthMatch = bestMatchLine.match(MONTH_DATE_RE);
+  if (monthMatch) return monthMatch[0];
+
+  const ongoingMatch = bestMatchLine.match(/\bOngoing\s+20\d{2}(?:[–-]20\d{2})?\b/i);
+  if (ongoingMatch) return ongoingMatch[0];
+
+  const yearMatch = bestMatchLine.match(YEAR_ONLY_RE);
+  return yearMatch ? yearMatch[0] : undefined;
+}
+
+export function normalizeHooks(
+  rawHooks: unknown,
+  publicResearchHighlights: string[] = []
+): HookItem[] {
+  const rawParsed = parseReportHooks(rawHooks);
+  if (publicResearchHighlights.length === 0) {
+    return rawParsed;
+  }
+
+  return rawParsed.map((hook) => {
+    const resolvedDate = hook.date || findMatchingResearchDate(hook, publicResearchHighlights);
+    return {
+      ...hook,
+      date: resolvedDate,
+    };
+  });
+}
+
+export function enrichHooksWithDeepFindContext(
+  hooks: HookItem[],
+  publicResearchHighlights: string[]
+): HookItem[] {
+  return normalizeHooks(hooks, publicResearchHighlights);
 }
 
 export function parseReportHooks(raw: unknown): HookItem[] {
@@ -322,14 +581,8 @@ export function parseReportHooks(raw: unknown): HookItem[] {
         if (Array.isArray(inner) || (inner && typeof inner === 'object')) {
           out.push(...parseReportHooks(inner));
         } else {
-          const clean = sanitizeReadableText(item);
-          if (clean) {
-            out.push({
-              title: 'Conversation Hook',
-              what_is_interesting: clean,
-              one_genuine_question: '',
-            });
-          }
+          const mapped = parseStringToHookItem(item);
+          if (mapped) out.push(mapped);
         }
       } else if (item && typeof item === 'object') {
         const mapped = mapObjectToHookItem(item as Record<string, unknown>);
@@ -348,12 +601,9 @@ export function parseReportHooks(raw: unknown): HookItem[] {
   }
 
   if (typeof parsed === 'string') {
-    const lines = splitReadableTextList(parsed);
-    return lines.map((line) => ({
-      title: 'Conversation Hook',
-      what_is_interesting: line,
-      one_genuine_question: '',
-    }));
+    return splitTopLevelHookStrings(parsed)
+      .map((line) => parseStringToHookItem(line))
+      .filter((item): item is HookItem => Boolean(item));
   }
 
   return [];

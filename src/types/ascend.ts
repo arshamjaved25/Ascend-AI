@@ -26,6 +26,8 @@ export interface HookItem {
   source_url?: string;
   date?: string;
   bridge?: string;
+  is_deep_find?: boolean;
+  why_deep_find?: string;
 }
 
 export interface NormalizedResearchReport {
@@ -36,6 +38,10 @@ export interface NormalizedResearchReport {
   things_to_avoid: string[];
   recommended_channel: string;
   warm_up_comment: string;
+  subject_playful?: string | null;
+  subject_playful_alt?: string | null;
+  subject_plain?: string | null;
+  subject_notes?: string | null;
   created_at: string;
   raw?: Record<string, unknown>;
 }
@@ -46,6 +52,9 @@ export type CanonicalDraftKind =
   | 'optional_follow_up'
   | 'call_invitation_after_reply'
   | 'warm_up_comment'
+  | 'subject_playful'
+  | 'subject_playful_alt'
+  | 'subject_plain'
   | 'other';
 
 export interface NormalizedDraft {
@@ -77,6 +86,10 @@ export interface TargetDetailResponse {
   optional_follow_up: NormalizedDraft | null;
   call_invitation_after_reply: NormalizedDraft | null;
   warm_up_comment_draft: NormalizedDraft | null;
+  subject_playful: NormalizedDraft | null;
+  subject_playful_alt: NormalizedDraft | null;
+  subject_plain: NormalizedDraft | null;
+  subject_notes: string | null;
   drafts: NormalizedDraft[];
   status: TargetStatus;
   follow_up_dates: {

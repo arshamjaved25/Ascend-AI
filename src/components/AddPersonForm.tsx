@@ -6,9 +6,14 @@ import { readSafeApiResponse } from '../utils/api';
 interface AddPersonFormProps {
   onResearchComplete: (targetId: string) => Promise<void>;
   onCancel?: () => void;
+  embedded?: boolean;
 }
 
-export function AddPersonForm({ onResearchComplete, onCancel }: AddPersonFormProps) {
+export function AddPersonForm({
+  onResearchComplete,
+  onCancel,
+  embedded = false,
+}: AddPersonFormProps) {
   const [name, setName] = useState('');
   const [profileUrls, setProfileUrls] = useState('');
   const [notes, setNotes] = useState('');
@@ -71,10 +76,17 @@ export function AddPersonForm({ onResearchComplete, onCancel }: AddPersonFormPro
   };
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <section
+      id={embedded ? 'add-person-section' : undefined}
+      className={embedded ? 'space-y-4' : 'mx-auto max-w-4xl space-y-6'}
+    >
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">Add a Person</h1>
-        <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-slate-600">
+        {embedded ? (
+          <h2 className="text-lg font-semibold text-slate-900">Add a person</h2>
+        ) : (
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Add a Person</h1>
+        )}
+        <p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-600">
           Submit a public figure or interesting builder to run your Make research scenario and store
           verified hooks and thoughtful message drafts in Supabase.
         </p>
@@ -206,6 +218,6 @@ export function AddPersonForm({ onResearchComplete, onCancel }: AddPersonFormPro
           </div>
         </aside>
       </div>
-    </div>
+    </section>
   );
 }

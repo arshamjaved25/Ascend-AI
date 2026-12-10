@@ -1,4 +1,3 @@
-import { useState, type FormEvent } from 'react';
 import { Check, X } from 'lucide-react';
 import type { TargetStatus } from '../types/ascend';
 import { formatDisplayDate, STATUS_META } from '../utils/status';

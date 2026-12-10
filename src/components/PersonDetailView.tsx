@@ -1,10 +1,14 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeft, CheckCircle2, ExternalLink, Loader2, RefreshCw, Sparkles } from 'lucide-react';
 import type { NormalizedDraft, TargetDetailResponse } from '../types/ascend';
-import { parseReportHooks, parseReportStringList } from '../utils/parseReportFields';
+import {
+  normalizeHooks,
+  parseReportStringList,
+} from '../utils/parseReportFields';
 import { extractProfileUrls, formatDisplayDate, isSafeHttpUrl } from '../utils/status';
 import { ConfirmManualModal, FollowUpDatesLine, StatusIndicator } from './ConfirmManualModal';
 import { DraftCard } from './DraftCard';
+import { SubjectLinesSection } from './SubjectLinesSection';
 
 interface PersonDetailViewProps {
   detail: TargetDetailResponse;
@@ -31,6 +35,10 @@ export function PersonDetailView({
     optional_follow_up,
     call_invitation_after_reply,
     warm_up_comment_draft,
+    subject_playful,
+    subject_playful_alt,
+    subject_plain,
+    subject_notes,
     drafts,
     follow_up_dates,
   } = detail;
@@ -64,22 +72,17 @@ export function PersonDetailView({
 
   const conversationHooks = useMemo(() => {
     if (!report) return [];
-    if (report.conversation_hooks.length > 0) {
-      return report.conversation_hooks.flatMap((hook) => {
-        if (
-          typeof hook.what_is_interesting === 'string' &&
-          (hook.what_is_interesting.trim().startsWith('{') ||
-            hook.what_is_interesting.trim().startsWith('['))
-        ) {
-          return parseReportHooks(hook.what_is_interesting);
-        }
-        return [hook];
-      });
-    }
-    return parseReportHooks(report.raw?.hooks);
-  }, [report]);
+    const rawHooksSource =
+      report.raw?.hooks !== undefined &&
+      report.raw?.hooks !== null &&
+      String(report.raw.hooks).trim() !== ''
+        ? report.raw.hooks
+        : report.conversation_hooks;
 
-  // Any extra draft rows beyond the 4 primary + warm-up slots
+    return normalizeHooks(rawHooksSource, researchHighlights);
+  }, [report, researchHighlights]);
+
+  // Any extra draft rows beyond the primary + subject + warm-up slots
   const primaryIds = new Set(
     [
       draft_1?.id,
@@ -87,6 +90,9 @@ export function PersonDetailView({
       optional_follow_up?.id,
       call_invitation_after_reply?.id,
       warm_up_comment_draft?.id,
+      subject_playful?.id,
+      subject_playful_alt?.id,
+      subject_plain?.id,
     ].filter(Boolean)
   );
   const extraDrafts = drafts.filter((d) => !primaryIds.has(d.id));
@@ -95,13 +101,21 @@ export function PersonDetailView({
     !draft_1?.body?.trim() ||
     !draft_2?.body?.trim() ||
     !optional_follow_up?.body?.trim() ||
-    !call_invitation_after_reply?.body?.trim();
+    !call_invitation_after_reply?.body?.trim() ||
+    !subject_playful?.body?.trim() ||
+    !subject_playful_alt?.body?.trim() ||
+    !subject_plain?.body?.trim() ||
+    !subject_notes?.trim();
 
   const hasAnyExistingDraft = Boolean(
     draft_1?.body?.trim() ||
       draft_2?.body?.trim() ||
       optional_follow_up?.body?.trim() ||
-      call_invitation_after_reply?.body?.trim()
+      call_invitation_after_reply?.body?.trim() ||
+      subject_playful?.body?.trim() ||
+      subject_playful_alt?.body?.trim() ||
+      subject_plain?.body?.trim() ||
+      subject_notes?.trim()
   );
 
   const handleGenerateDraftsClick = async () => {
@@ -291,11 +305,19 @@ export function PersonDetailView({
                 className="rounded-lg border border-slate-200 bg-white p-5 flex flex-col justify-between gap-4"
               >
                 <div className="space-y-3.5">
-                  <div>
-                    <p className="text-xs font-medium text-slate-500">Topic</p>
-                    <h3 className="mt-0.5 text-base font-semibold text-slate-900">
-                      {hook.title}
-                    </h3>
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-slate-500">Topic</p>
+                      <h3 className="mt-0.5 text-base font-semibold text-slate-900">
+                        {hook.title || 'Conversation hook'}
+                      </h3>
+                    </div>
+
+                    {hook.is_deep_find && (
+                      <span className="inline-flex items-center rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold tracking-wide text-amber-900 shrink-0">
+                        Deep find
+                      </span>
+                    )}
                   </div>
 
                   {hook.what_is_interesting && (
@@ -315,9 +337,18 @@ export function PersonDetailView({
                       </p>
                     </div>
                   )}
+
+                  {hook.why_deep_find?.trim() && (
+                    <div className="rounded-md border border-amber-200/80 bg-amber-50/50 px-3.5 py-2.5">
+                      <p className="text-xs font-medium text-amber-900">Why this is a deep find</p>
+                      <p className="mt-0.5 text-xs leading-relaxed text-amber-950">
+                        {hook.why_deep_find}
+                      </p>
+                    </div>
+                  )}
                 </div>
 
-                <div className="border-t border-slate-200 pt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="border-t border-slate-200 pt-3 flex flex-wrap items-center justify-between gap-3 text-xs">
                   <div>
                     <p className="font-medium text-slate-500">Source</p>
                     {hook.source_url && isSafeHttpUrl(hook.source_url) ? (
@@ -334,8 +365,12 @@ export function PersonDetailView({
                       <p className="mt-0.5 text-slate-400">Not provided</p>
                     )}
                   </div>
+
                   {hook.date && (
-                    <span className="font-mono-tabular text-slate-500 shrink-0">{hook.date}</span>
+                    <div className="text-right shrink-0">
+                      <p className="font-medium text-slate-500">Source date</p>
+                      <p className="mt-0.5 font-mono-tabular text-slate-700">{hook.date}</p>
+                    </div>
                   )}
                 </div>
               </article>
@@ -426,6 +461,15 @@ export function PersonDetailView({
           </div>
         )}
       </section>
+
+      {/* Subject lines directly above the draft cards */}
+      <SubjectLinesSection
+        subjectPlayful={subject_playful}
+        subjectPlayfulAlt={subject_playful_alt}
+        subjectPlain={subject_plain}
+        subjectNotes={subject_notes}
+        onSaveEdit={onSaveDraftEdit}
+      />
 
       {/* First message options 1 & 2 */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 items-start">

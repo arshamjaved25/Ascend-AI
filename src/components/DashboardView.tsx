@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, CheckCircle2, Search, UserPlus } from 'lucide-react';
+import { ArrowRight, Check, CheckCircle2, Compass, Search, UserPlus } from 'lucide-react';
 import type { NormalizedDraft, TargetListItem, TargetStatus } from '../types/ascend';
 import { formatDisplayDate, STATUS_META } from '../utils/status';
 import { ConfirmManualModal, FollowUpDatesLine, StatusIndicator } from './ConfirmManualModal';
+import { AddPersonForm } from './AddPersonForm';
 import { DraftCard } from './DraftCard';
 
 interface DashboardViewProps {
@@ -13,6 +14,7 @@ interface DashboardViewProps {
   onlyFollowUps?: boolean;
   onOpenTarget: (targetId: string) => void;
   onAddPerson: () => void;
+  onResearchComplete: (targetId: string) => Promise<void>;
   onSaveDraftEdit: (draft: NormalizedDraft, newBody: string) => Promise<void>;
   onMarkFollowUpSent: (targetId: string) => Promise<void>;
   onRefresh: () => Promise<void>;
@@ -36,6 +38,7 @@ export function DashboardView({
   onlyFollowUps = false,
   onOpenTarget,
   onAddPerson,
+  onResearchComplete,
   onSaveDraftEdit,
   onMarkFollowUpSent,
   onRefresh,
@@ -92,16 +95,29 @@ export function DashboardView({
 
   return (
     <div className="space-y-8">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
+      <div className="flex flex-wrap items-start justify-between gap-6">
+        <div className="max-w-3xl space-y-2.5">
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            {onlyFollowUps ? 'Follow-Ups Ready for Review' : 'Conversation Research Dashboard'}
+            {onlyFollowUps ? 'Follow-Ups Ready for Review' : 'Ascend AI: Deep Conversation Research'}
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
-            {onlyFollowUps
-              ? 'Targets surfaced by your daily Make follow-up workflow after the 8-day window.'
-              : 'Track public research, review drafts thoughtfully, and log messages you send manually.'}
-          </p>
+          {onlyFollowUps ? (
+            <p className="text-sm leading-relaxed text-slate-600">
+              Targets surfaced by your daily Make follow-up workflow after the 8-day window.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              <p className="text-base font-medium leading-relaxed text-slate-800">
+                Go deeper than the obvious. Ascend AI traces the public work people shared across
+                time—early projects, overlooked posts, old talks, experiments, and ideas—to help you
+                begin a genuinely specific conversation.
+              </p>
+              <p className="text-sm leading-relaxed text-slate-600">
+                Find the public details that are easy to miss, not private details people did not
+                choose to share. Every suggestion is source-backed, reviewable, and yours to send
+                manually.
+              </p>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-3 shrink-0">
@@ -122,6 +138,60 @@ export function DashboardView({
           </button>
         </div>
       </div>
+
+      {!onlyFollowUps && (
+        <>
+          <section
+            aria-labelledby="deep-profile-research-heading"
+            className="rounded-lg border border-slate-200 bg-white p-6"
+          >
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+              <div className="lg:col-span-5 space-y-2">
+                <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-blue-700">
+                  <Compass className="h-4 w-4" aria-hidden="true" />
+                  <span>Ethical Public Context</span>
+                </div>
+                <h2
+                  id="deep-profile-research-heading"
+                  className="text-lg font-semibold text-slate-900"
+                >
+                  Deep Profile Research
+                </h2>
+                <p className="text-sm leading-relaxed text-slate-600">
+                  Find overlooked public projects, side quests, early ideas, and memorable moments—not
+                  just someone’s latest technical work—and turn one specific detail into a natural
+                  conversation opener.
+                </p>
+                <p className="text-sm leading-relaxed text-slate-700 pt-1">
+                  Subject lines that earn the open: playful, specific, and built on one real public
+                  project, never clickbait.
+                </p>
+              </div>
+
+              <ul className="lg:col-span-7 grid grid-cols-1 gap-3 sm:grid-cols-2 text-sm text-slate-700">
+                <li className="flex items-start gap-2.5 rounded-md border border-slate-200 bg-slate-50/60 p-3.5">
+                  <Check className="mt-0.5 h-4 w-4 text-blue-700 shrink-0" aria-hidden="true" />
+                  <span>Goes beyond recent posts and headline achievements.</span>
+                </li>
+                <li className="flex items-start gap-2.5 rounded-md border border-slate-200 bg-slate-50/60 p-3.5">
+                  <Check className="mt-0.5 h-4 w-4 text-blue-700 shrink-0" aria-hidden="true" />
+                  <span>Finds public projects, experiments, early ideas, and side quests.</span>
+                </li>
+                <li className="flex items-start gap-2.5 rounded-md border border-slate-200 bg-slate-50/60 p-3.5">
+                  <Check className="mt-0.5 h-4 w-4 text-blue-700 shrink-0" aria-hidden="true" />
+                  <span>Shows the source behind every conversation hook.</span>
+                </li>
+                <li className="flex items-start gap-2.5 rounded-md border border-slate-200 bg-slate-50/60 p-3.5">
+                  <Check className="mt-0.5 h-4 w-4 text-blue-700 shrink-0" aria-hidden="true" />
+                  <span>Uses only public, respectful, source-backed information.</span>
+                </li>
+              </ul>
+            </div>
+          </section>
+
+          <AddPersonForm embedded onResearchComplete={onResearchComplete} />
+        </>
+      )}
 
       {!supabaseConfigured && (
         <div
